@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Lite 3D Playground</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font:12px system-ui,sans-serif}
+body{background:#111;color:#eee;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.bar{display:flex;gap:4px;padding:4px;overflow-x:auto;flex:none;align-items:center;white-space:nowrap}
+button,select,input,.btn{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:5px;padding:7px 9px;flex:none}
+button.on{background:#1668c7}
+input[type=number]{width:56px}
+input[type=checkbox]{width:auto}
+#view{flex:1;min-height:0;position:relative}
+canvas#c{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;touch-action:none}
+#msg{position:absolute;left:6px;top:6px;right:6px;pointer-events:none;text-shadow:0 1px 2px #000}
+#time{width:100%;padding:0}
+#ticks{position:relative;height:8px;margin:0 8px}
+#ticks i{position:absolute;width:4px;height:8px;background:#fc3;margin-left:-2px}
+#ticks i.cam{background:#3cf}
+#modal{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:5}
+#box{background:#1b1b1b;padding:16px;border-radius:10px;width:90%;max-width:340px;display:flex;flex-direction:column;gap:10px}
+progress{width:100%}
+a.btn{text-align:center;text-decoration:none;background:#178a45}
+</style>
+<script type="importmap">
+{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div class="bar">
+  <label class="btn">➕ Add model<input id="file" type="file" multiple hidden></label>
+  <select id="list"><option value="">No models</option></select>
+  <select id="anim"><option>No animation</option></select>
+  <button id="dup">⧉ Copy</button>
+  <button id="del">🗑</button>
+  <button id="focus">🎯 Focus</button>
+  <button id="qual">Screen: Sharp</button>
+  <select id="mesh"><option value="20000">Mesh: Light</option><option value="8000">Mesh: Lightest</option><option value="0">Mesh: Original</option></select>
+</div>
+<div id="view"><canvas id="c"></canvas><div id="msg">Tap “Add model” (GLB, GLTF, FBX, 3DS, OBJ, DAE, STL, PLY or ZIP)</div></div>
+<div class="bar">
+  <button data-mode="translate" class="on">Move</button>
+  <button data-mode="rotate">Rotate</button>
+  <button data-mode="scale">Scale</button>
+  <button id="key">◆ Add key</button>
+  <button id="unkey">◇ Del key</button>
+  <button id="camkey">🎥 Cam key</button>
+  <button id="uncam">Del cam key</button>
+  <label><input type="checkbox" id="auto" checked> Auto key</label>
+</div>
+<div id="ticks"></div>
+<input type="range" id="time" min="0" max="5" step="0.0333" value="0">
+<div class="bar">
+  <button id="play">▶ Play</button>
+  <button id="prev">◀◆</button>
+  <button id="next">◆▶</button>
+  <span id="tlabel">0.00s</span>
+  Length <input type="number" id="dur" value="5" min="1" max="120">s
+  <button id="share">🔗 Get link</button>
+  <button id="export">🎬 Export video</button>
+</div>
+
+<div id="modal"><div id="box">
+  <b>Export video</b>
+  <label>Size <select id="res"><option value="480" selected>480p (safest)</option><option value="720">720p</option><option value="1080">1080p (may crash 1GB)</option></select></label>
+  <label>Shape <select id="aspect"><option value="0">Same as screen</option><option value="1.7778">16:9</option><option value="0.5625">9:16</option><option value="1">1:1</option></select></label>
+  <label>FPS <select id="fps"><option selected>24</option><option>30</option></select></label>
+  <label><input type="checkbox" id="shine"> Reflections (uses more RAM)</label>
+  <label><input type="checkbox" id="smooth"> Smooth edges (uses more RAM)</label>
+  <label><input type="checkbox" id="shadow"> Shadows (uses more RAM)</label>
+  <progress id="prog" value="0" max="1"></progress>
+  <div id="estat">Keep the screen on while exporting.</div>
+  <a class="btn" id="save" hidden>⬇ Save video</a>
+  <button id="go">Start render</button>
+  <button id="close">Close</button>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+import {TDSLoader} from 'three/addons/loaders/TDSLoader.js';
+import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
+import {MTLLoader} from 'three/addons/loaders/MTLLoader.js';
+import {ColladaLoader} from 'three/addons/loaders/ColladaLoader.js';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+import {PLYLoader} from 'three/addons/loaders/PLYLoader.js';
+import {TGALoader} from 'three/addons/loaders/TGALoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+
+const $ = id => document.getElementById(id);
+const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/';
+const MODEL_EXT = ['glb','gltf','fbx','3ds','dae','obj','stl','ply'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const say = t => $('msg').textContent = t;
+
+/* ---------- scene ---------- */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:false, powerPreference:'low-power', precision:'mediump'});
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x30343a);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
+camera.position.set(3, 2.5, 4.5);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 2);
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(4, 8, 5);
+const grid = new THREE.GridHelper(20, 20, 0x666666, 0x444444);
+scene.add(hemi, sun, grid);
+
+const orbit = new OrbitControls(camera, canvas);
+orbit.target.set(0, 1, 0);
+const gizmo = new TransformControls(camera, canvas);
+const gizmoView = gizmo.getHelper();
+scene.add(gizmoView);
+gizmo.setSize(1.2);
+
+let items = [], sel = null, camKeys = [], time = 0, playing = false, exporting = false, dirty = true, ratio = 1, busy = false, uid = 0;
+const redraw = () => dirty = true;
+orbit.addEventListener('change', redraw);
+gizmo.addEventListener('change', redraw);
+gizmo.addEventListener('dragging-changed', e => {
+  orbit.enabled = !e.value;
+  setBusy(e.value);
+  if (e.value) setPlaying(false);
+  else if ($('auto').checked && sel) addKey();
+});
+orbit.update();
+
+function resize() {
+  if (exporting) return;
+  const v = $('view');
+  renderer.setPixelRatio(busy ? ratio * 0.7 : ratio);
+  renderer.setSize(v.clientWidth, v.clientHeight, false);
+  camera.aspect = v.clientWidth / Math.max(1, v.clientHeight);
+  camera.updateProjectionMatrix();
+  redraw();
+}
+new ResizeObserver(resize).observe($('view'));
+
+/* ---------- loading ---------- */
+const extOf = n => n.split('.').pop().toLowerCase();
+const baseOf = n => {
+  let b = n.split(/[\\/]/).pop();
+  try { b = decodeURIComponent(b); } catch {}
+  return b.toLowerCase();
+};
+
+const USEFUL = [...MODEL_EXT, 'bin','mtl','png','jpg','jpeg','webp','tga','bmp','gif','ktx2'];
+async function expand(files, namesOnly) {
+  const map = new Map();
+  for (const f of files) {
+    if (extOf(f.name) === 'zip') {
+      const z = unzipSync(new Uint8Array(await f.arrayBuffer()), {filter: e => {
+        const ok = !e.name.endsWith('/') && !e.name.startsWith('__MACOSX') && USEFUL.includes(extOf(e.name));
+        if (ok && namesOnly) map.set(baseOf(e.name), null);
+        return ok && !namesOnly;
+      }});
+      for (const [name, data] of Object.entries(z)) map.set(baseOf(name), new Blob([data]));
+    } else map.set(baseOf(f.name), f);
+  }
+  return map;
+}
+
+// shrink separate picture files one by one, before the model loader opens them all
+async function shrinkFiles(map, max) {
+  for (const [name, blob] of map) {
+    if (!['png','jpg','jpeg','webp','bmp'].includes(extOf(name))) continue;
+    try {
+      const im = await createImageBitmap(blob);
+      const k = Math.min(1, max / Math.max(im.width, im.height));
+      if (k < 1) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(im.width * k));
+        c.height = Math.max(1, Math.round(im.height * k));
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        map.set(name, await new Promise(r => c.toBlob(r, 'image/png')));
+      }
+      im.close();
+    } catch {}
+    await sleep(0);
+  }
+}
+
+/* Preview-only mesh reduction: merge nearby vertices. Keeps bones, UVs and shape keys. */
+function reduceGeometry(geo, target) {
+  const pos = geo.attributes.position;
+  if (!pos || pos.count <= target * 1.2) return geo;
+  geo.computeBoundingBox();
+  const min = geo.boundingBox.min, size = geo.boundingBox.getSize(new THREE.Vector3());
+  const longest = Math.max(size.x, size.y, size.z) || 1;
+  const uv = geo.attributes.uv;
+  let cells = Math.min(1000, Math.ceil(Math.sqrt(target) * 2)), remap, keep;
+  for (;;) {
+    const step = longest / cells, seen = new Map();
+    remap = new Uint32Array(pos.count); keep = [];
+    for (let i = 0; i < pos.count; i++) {
+      let key = Math.floor((pos.getX(i) - min.x) / step)
+        + 1024 * (Math.floor((pos.getY(i) - min.y) / step)
+        + 1024 * Math.floor((pos.getZ(i) - min.z) / step));
+      if (uv) key = key * 4096 + (Math.floor(uv.getX(i) * 16) & 63) * 64 + (Math.floor(uv.getY(i) * 16) & 63);
+      let n = seen.get(key);
+      if (n === undefined) { n = keep.length; seen.set(key, n); keep.push(i); }
+      remap[i] = n;
+    }
+    if (keep.length <= target || cells <= 12) break;
+    cells = Math.floor(cells * 0.75);
+  }
+  const pick = (a, Type) => {
+    const out = new Type(keep.length * a.itemSize);
+    keep.forEach((old, n) => { for (let c = 0; c < a.itemSize; c++) out[n * a.itemSize + c] = a.getComponent(old, c); });
+    return new THREE.BufferAttribute(out, a.itemSize);
+  };
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(geo.attributes))
+    out.setAttribute(name, pick(a, name === 'skinIndex' ? Uint16Array : Float32Array));
+  for (const [name, list] of Object.entries(geo.morphAttributes))
+    out.morphAttributes[name] = list.map(a => pick(a, Float32Array));
+  out.morphTargetsRelative = geo.morphTargetsRelative;
+  const index = geo.index, total = index ? index.count : pos.count, tris = [];
+  const groups = geo.groups.length ? geo.groups : [{start:0, count:total, materialIndex:0}];
+  for (const g of groups) {
+    const first = tris.length, end = Math.min(total, g.start + g.count);
+    for (let i = g.start; i + 2 < end; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(j => remap[index ? index.getX(i + j) : i + j]);
+      if (a !== b && b !== c && a !== c) tris.push(a, b, c);
+    }
+    if (geo.groups.length) out.addGroup(first, tris.length - first, g.materialIndex);
+  }
+  out.setIndex(tris);
+  geo.dispose();
+  return out;
+}
+
+function reduceModel(root, budget) {
+  if (!budget) return;
+  const meshes = [];
+  root.traverse(o => { if (o.isMesh && !o.isInstancedMesh) meshes.push(o); });
+  const total = meshes.reduce((n, m) => n + (m.geometry.attributes.position?.count || 0), 0);
+  if (total <= budget) return;
+  const done = new Map();
+  for (const m of meshes) {
+    const g = m.geometry;
+    if (!done.has(g)) done.set(g, reduceGeometry(g, Math.max(300, Math.round(budget * (g.attributes.position?.count || 0) / total))));
+    m.geometry = done.get(g);
+    if (m.isSkinnedMesh) m.boundingBox = m.boundingSphere = null;
+  }
+}
+
+function shrink(tex, max) {
+  const im = tex.image;
+  if (!im || !im.width || im.data || tex.isCompressedTexture || Math.max(im.width, im.height) <= max) return;
+  const k = max / Math.max(im.width, im.height);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * k));
+  c.height = Math.max(1, Math.round(im.height * k));
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  im.close?.();
+  tex.dispose();
+  tex.image = c;
+  tex.needsUpdate = true;
+}
+
+const texturesOf = m => Object.values(m).filter(v => v && v.isTexture);
+
+function liteMaterial(m) {
+  const n = new THREE.MeshLambertMaterial({
+    name:m.name, map:m.map || null, color:m.color || 0xffffff, side:m.side,
+    transparent:m.transparent, opacity:m.opacity, alphaTest:m.alphaTest,
+    vertexColors:m.vertexColors
+  });
+  // models that keep their picture in the glow slot would otherwise turn black
+  if (!n.map && m.emissiveMap) { n.map = m.emissiveMap; n.color = new THREE.Color(0xffffff); }
+  m.dispose();
+  return n;
+}
+
+async function loadSource(src, lite) {
+  const map = await expand(src.files);
+  if (lite) await shrinkFiles(map, 256);
+  const urls = new Map();
+  const urlFor = key => {
+    if (!urls.has(key)) urls.set(key, URL.createObjectURL(map.get(key)));
+    return urls.get(key);
+  };
+  const manager = new THREE.LoadingManager();
+  let pending = 0;
+  const start = manager.itemStart, end = manager.itemEnd;
+  manager.itemStart = u => { pending++; start(u); };
+  manager.itemEnd = u => { pending--; end(u); };
+  manager.setURLModifier(u => {
+    if (u.startsWith('data:')) return u;
+    const b = baseOf(u);
+    return map.has(b) ? urlFor(b) : u;
+  });
+  manager.addHandler(/\.tga$/i, new TGALoader(manager));
+
+  // In lite mode, decode embedded GLB textures at tiny size to save RAM
+  const realBitmap = window.createImageBitmap;
+  const max = lite ? 256 : 2048;
+  if (lite && realBitmap) window.createImageBitmap = (img, opts) =>
+    realBitmap(img, {...opts, resizeWidth:max, resizeHeight:max, resizeQuality:'low'});
+
+  const url = urlFor(src.main), ext = extOf(src.main);
+  let root, clips = [], draco, ktx;
+  try {
+    if (ext === 'glb' || ext === 'gltf') {
+      draco = new DRACOLoader(manager).setDecoderPath(CDN + 'draco/').setWorkerLimit(1);
+      ktx = new KTX2Loader(manager).setTranscoderPath(CDN + 'basis/').setWorkerLimit(1).detectSupport(renderer);
+      const g = await new GLTFLoader(manager).setDRACOLoader(draco).setKTX2Loader(ktx)
+        .setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
+      root = g.scene; clips = g.animations;
+    } else if (ext === 'fbx') {
+      root = await new FBXLoader(manager).loadAsync(url); clips = root.animations;
+    } else if (ext === '3ds') {
+      root = await new TDSLoader(manager).loadAsync(url);
+    } else if (ext === 'dae') {
+      const d = await new ColladaLoader(manager).loadAsync(url);
+      root = d.scene; clips = d.scene.animations || [];
+    } else if (ext === 'obj') {
+      const loader = new OBJLoader(manager);
+      const stem = src.main.slice(0, -4);
+      const mtl = map.has(stem + '.mtl') ? stem + '.mtl' : [...map.keys()].find(k => k.endsWith('.mtl'));
+      if (mtl) {
+        const mats = await new MTLLoader(manager).loadAsync(urlFor(mtl));
+        mats.preload(); loader.setMaterials(mats);
+      }
+      root = await loader.loadAsync(url);
+    } else {
+      const geo = await new (ext === 'stl' ? STLLoader : PLYLoader)(manager).loadAsync(url);
+      if (!geo.attributes.normal && geo.index) geo.computeVertexNormals();
+      const vc = !!geo.attributes.color;
+      const mat = new THREE.MeshStandardMaterial({color: vc ? 0xffffff : 0xbbbbbb, vertexColors:vc});
+      root = (ext === 'ply' && !geo.index)
+        ? new THREE.Points(geo, new THREE.PointsMaterial({size:0.01, vertexColors:vc}))
+        : new THREE.Mesh(geo, mat);
+    }
+    for (let i = 0; i < 400 && pending > 0; i++) await sleep(50); // wait for textures
+  } finally {
+    window.createImageBitmap = realBitmap;
+    draco?.dispose(); ktx?.dispose();
+  }
+  urls.forEach(u => URL.revokeObjectURL(u));
+
+  const junk = [], converted = new Map(), unused = new Set();
+  const toLite = m => {
+    if (!converted.has(m)) { texturesOf(m).forEach(t => unused.add(t)); converted.set(m, liteMaterial(m)); }
+    return converted.get(m);
+  };
+  root.traverse(o => {
+    if (o.isLight || o.isCamera) junk.push(o);
+    if (!o.material) return;
+    const list = [].concat(o.material);
+    list.forEach(m => texturesOf(m).forEach(t => shrink(t, max)));
+    if (lite && o.isMesh) {
+      const out = list.map(toLite);
+      o.material = Array.isArray(o.material) ? out : out[0];
+    }
+  });
+  // free the texture maps the low preview never shows
+  const used = new Set([...converted.values()].map(m => m.map?.image));
+  unused.forEach(t => { if (!used.has(t.image)) { t.image?.close?.(); t.dispose(); } });
+  junk.forEach(o => o.intensity !== undefined && (o.visible = false));
+  if (lite) reduceModel(root, src.budget);
+  return {root, clips};
+}
+
+/* fit every model to about 2 units tall, standing on the floor */
+function wrap(root, src) {
+  if (!src.norm) {
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const k = 2 / (Math.max(size.x, size.y, size.z) || 1);
+    src.norm = {k, pos:[-c.x * k, -box.min.y * k, -c.z * k]};
+  }
+  const inner = new THREE.Group(), holder = new THREE.Group();
+  inner.scale.setScalar(src.norm.k);
+  inner.position.fromArray(src.norm.pos);
+  inner.add(root); holder.add(inner);
+  return holder;
+}
+
+function makeItem(root, clips, src, name, clip) {
+  const it = {id:++uid, name, src, root, clips, clip, keys:[], holder:wrap(root, src), mixer:new THREE.AnimationMixer(root)};
+  setClip(it, clip);
+  return it;
+}
+// put a freshly loaded model into an existing item, keeping its position and keys
+function attach(it, root, clips) {
+  const w = wrap(root, it.src);
+  it.holder.clear();
+  it.holder.add(w.children[0]);
+  it.root = root; it.clips = clips;
+  it.mixer = new THREE.AnimationMixer(root);
+  setClip(it, it.clip);
+}
+function unload(it) {
+  if (!it.root) return;
+  it.mixer.stopAllAction();
+  free(it.root);
+  it.holder.clear();
+  it.root = it.mixer = null;
+}
+function setClip(it, i) {
+  it.mixer.stopAllAction();
+  it.clip = i;
+  if (i >= 0 && it.clips[i]) it.mixer.clipAction(it.clips[i]).play();
+}
+
+$('file').onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  say('Loading…');
+  try {
+    const map = await expand(files, true);
+    const ext = MODEL_EXT.find(x => [...map.keys()].some(k => extOf(k) === x));
+    if (!ext) return say('No supported model found. .blend and .max must be exported to GLB or FBX first.');
+    for (const main of [...map.keys()].filter(k => extOf(k) === ext)) {
+      const src = {files, main, budget:+$('mesh').value};
+      const {root, clips} = await loadSource(src, true);
+      const it = makeItem(root, clips, src, main, clips.length ? 0 : -1);
+      it.holder.position.x = items.length * 1.5;
+      items.push(it); scene.add(it.holder); applyShared(it); select(it);
+      const longest = Math.max(0, ...clips.map(c => c.duration));
+      if (longest > +$('dur').value) setDuration(Math.ceil(longest));
+    }
+    say(pending.length ? 'Still needed: ' + needed() : '');
+    applyTime(time);
+  } catch (err) { console.error(err); say('Load failed: ' + (err.message || err)); }
+};
+
+/* ---------- selection ---------- */
+function select(it) {
+  sel = it;
+  it ? gizmo.attach(it.holder) : gizmo.detach();
+  $('list').innerHTML = items.length ? '' : '<option value="">No models</option>';
+  items.forEach(i => $('list').add(new Option(i.name, i.id, false, i === sel)));
+  $('anim').innerHTML = '';
+  $('anim').add(new Option('No animation', -1));
+  it?.clips.forEach((c, n) => $('anim').add(new Option('▶ ' + (c.name || 'Clip ' + n), n)));
+  $('anim').value = it ? it.clip : -1;
+  drawTicks(); redraw();
+}
+$('list').onchange = e => select(items.find(i => i.id == e.target.value));
+$('anim').onchange = e => { if (sel) { setClip(sel, +e.target.value); applyTime(time); } };
+
+let down = null;
+const ray = new THREE.Raycaster();
+canvas.addEventListener('pointerdown', e => down = gizmo.axis ? null : [e.clientX, e.clientY]);
+canvas.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(items.map(i => i.holder), true)[0];
+  if (!hit) return;
+  let o = hit.object;
+  while (o && !items.some(i => i.holder === o)) o = o.parent;
+  select(items.find(i => i.holder === o));
+});
+
+$('dup').onclick = () => {
+  if (!sel) return;
+  const it = makeItem(cloneSkinned(sel.root), sel.clips, sel.src, sel.name + ' copy', sel.clip);
+  const h = sel.holder;
+  it.holder.position.copy(h.position).x += 1;
+  it.holder.quaternion.copy(h.quaternion);
+  it.holder.scale.copy(h.scale);
+  it.keys = sel.keys.map(k => ({t:k.t, p:k.p.clone().add(new THREE.Vector3(1,0,0)), q:k.q.clone(), s:k.s.clone()}));
+  items.push(it); scene.add(it.holder); select(it); applyTime(time);
+};
+
+function free(root) {
+  root.traverse(o => {
+    o.geometry?.dispose();
+    o.skeleton?.dispose();
+    if (o.material) [].concat(o.material).forEach(m => {
+      texturesOf(m).forEach(t => { t.image?.close?.(); t.dispose(); });
+      m.dispose();
+    });
+  });
+}
+$('del').onclick = () => {
+  if (!sel) return;
+  scene.remove(sel.holder);
+  items = items.filter(i => i !== sel);
+  if (!items.some(i => i.src === sel.src)) free(sel.root);
+  select(items.at(-1) || null);
+};
+$('focus').onclick = () => {
+  if (!sel) return;
+  const p = sel.holder.position.clone(); p.y += 1;
+  camera.position.copy(p).add(new THREE.Vector3(2.5, 1.2, 3.5));
+  orbit.target.copy(p); orbit.update(); redraw();
+};
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+  gizmo.setMode(b.dataset.mode);
+  document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('on', x === b));
+});
+$('qual').onclick = () => {
+  ratio = ratio === 1 ? 0.75 : ratio === 0.75 ? 0.5 : 1;
+  $('qual').textContent = 'Screen: ' + ({1:'Sharp', 0.75:'Medium', 0.5:'Low'})[ratio];
+  resize();
+};
+// softer picture only while something is moving
+function setBusy(v) { if (busy !== v) { busy = v; resize(); } }
+orbit.addEventListener('start', () => setBusy(true));
+orbit.addEventListener('end', () => setBusy(playing));
+
+/* ---------- keyframes ---------- */
+function putKey(list, key) {
+  const i = list.findIndex(k => Math.abs(k.t - key.t) < 0.02);
+  i >= 0 ? list[i] = key : list.push(key);
+  list.sort((a, b) => a.t - b.t);
+  drawTicks();
+}
+function addKey() {
+  const h = sel.holder;
+  putKey(sel.keys, {t:time, p:h.position.clone(), q:h.quaternion.clone(), s:h.scale.clone()});
+}
+function segment(keys, t) {
+  let i = keys.findIndex(k => k.t > t);
+  if (i === 0) return [keys[0], keys[0], 0];
+  if (i < 0) return [keys.at(-1), keys.at(-1), 0];
+  const a = keys[i - 1], b = keys[i];
+  return [a, b, (t - a.t) / (b.t - a.t)];
+}
+function poseItem(it, keys, t) {
+  if (it.clip >= 0) it.mixer.setTime(t);
+  if (!keys.length) return;
+  const [a, b, f] = segment(keys, t), h = it.holder;
+  h.position.lerpVectors(a.p, b.p, f);
+  h.quaternion.slerpQuaternions(a.q, b.q, f);
+  h.scale.lerpVectors(a.s, b.s, f);
+}
+function poseCamera(cam, target, t) {
+  if (!camKeys.length) return;
+  const [a, b, f] = segment(camKeys, t);
+  cam.position.lerpVectors(a.p, b.p, f);
+  target.lerpVectors(a.look, b.look, f);
+  cam.lookAt(target);
+}
+function applyTime(t) {
+  time = t;
+  items.forEach(it => poseItem(it, it.keys, t));
+  poseCamera(camera, orbit.target, t);
+  $('time').value = t;
+  $('tlabel').textContent = t.toFixed(2) + 's';
+  redraw();
+}
+function drawTicks() {
+  const d = +$('dur').value;
+  const tick = (k, c) => `<i class="${c}" style="left:${Math.min(100, k.t / d * 100)}%"></i>`;
+  $('ticks').innerHTML = (sel?.keys || []).map(k => tick(k, '')).join('') + camKeys.map(k => tick(k, 'cam')).join('');
+}
+function setDuration(d) {
+  d = Math.min(120, Math.max(1, d || 5));
+  $('dur').value = d; $('time').max = d;
+  drawTicks(); if (time > d) applyTime(d);
+}
+$('dur').onchange = e => setDuration(+e.target.value);
+$('key').onclick = () => { if (sel) { addKey(); say('Key saved at ' + time.toFixed(2) + 's'); } };
+$('unkey').onclick = () => { if (sel) { sel.keys = sel.keys.filter(k => Math.abs(k.t - time) > 0.02); drawTicks(); } };
+$('camkey').onclick = () => {
+  putKey(camKeys, {t:time, p:camera.position.clone(), look:orbit.target.clone()});
+  say('Camera key saved at ' + time.toFixed(2) + 's');
+};
+$('uncam').onclick = () => { camKeys = camKeys.filter(k => Math.abs(k.t - time) > 0.02); drawTicks(); };
+$('time').oninput = e => { setPlaying(false); applyTime(+e.target.value); };
+const allTimes = () => [...(sel?.keys || []), ...camKeys].map(k => k.t).sort((a, b) => a - b);
+$('prev').onclick = () => { const t = allTimes().filter(t => t < time - 0.02).pop(); if (t !== undefined) applyTime(t); };
+$('next').onclick = () => { const t = allTimes().find(t => t > time + 0.02); if (t !== undefined) applyTime(t); };
+function setPlaying(v) { playing = v; setBusy(v); $('play').textContent = v ? '⏸ Pause' : '▶ Play'; last = performance.now(); }
+$('play').onclick = () => setPlaying(!playing);
+
+/* ---------- preview loop: max 20 fps, draws only when needed ---------- */
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (exporting || now - last < 50) return;
+  const dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  if (playing) applyTime((time + dt) % +$('dur').value);
+  if (dirty) { dirty = false; renderer.render(scene, camera); }
+}
+requestAnimationFrame(loop);
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); say('Phone ran out of memory. Close other apps and reload.'); });
+
+/* ---------- share link: carries the animation, not the model files ---------- */
+let pending = [];
+const num = a => a.map(n => +n.toFixed(4));
+const needed = () => [...new Set(pending.map(p => p.main))].join(', ');
+$('share').onclick = async () => {
+  const data = {
+    dur:+$('dur').value, aspect:camera.aspect,
+    cam:num(camera.position.toArray()), look:num(orbit.target.toArray()),
+    camKeys:camKeys.map(k => ({t:k.t, p:num(k.p.toArray()), look:num(k.look.toArray())})),
+    items:items.map(i => ({main:i.src.main, name:i.name, clip:i.clip,
+      p:num(i.holder.position.toArray()), q:num(i.holder.quaternion.toArray()), s:num(i.holder.scale.toArray()),
+      keys:i.keys.map(k => ({t:k.t, p:num(k.p.toArray()), q:num(k.q.toArray()), s:num(k.s.toArray())}))}))
+  };
+  const link = location.href.split('#')[0] + '#p=' + btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+  try { await navigator.clipboard.writeText(link); say('Link copied. Send it with your model files.'); }
+  catch { prompt('Copy this link', link); }
+};
+
+const vec = a => new THREE.Vector3().fromArray(a);
+const quat = a => new THREE.Quaternion().fromArray(a);
+function place(it, d) {
+  it.name = d.name;
+  it.holder.position.fromArray(d.p);
+  it.holder.quaternion.fromArray(d.q);
+  it.holder.scale.fromArray(d.s);
+  it.keys = d.keys.map(k => ({t:k.t, p:vec(k.p), q:quat(k.q), s:vec(k.s)}));
+  setClip(it, d.clip);
+}
+function applyShared(it) {
+  const mine = pending.filter(d => d.main === it.src.main);
+  if (!mine.length) return;
+  pending = pending.filter(d => d.main !== it.src.main);
+  place(it, mine[0]);
+  for (const d of mine.slice(1)) {
+    const copy = makeItem(cloneSkinned(it.root), it.clips, it.src, d.name, d.clip);
+    place(copy, d); items.push(copy); scene.add(copy.holder);
+  }
+}
+if (location.hash.startsWith('#p=')) {
+  try {
+    const d = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(3)))));
+    setDuration(d.dur);
+    camera.position.fromArray(d.cam); orbit.target.fromArray(d.look); orbit.update();
+    camKeys = d.camKeys.map(k => ({t:k.t, p:vec(k.p), look:vec(k.look)}));
+    pending = d.items;
+    $('aspect').add(new Option('Same as first phone', d.aspect));
+    $('aspect').value = String(d.aspect);
+    drawTicks();
+    say('Project loaded. Tap “Add model” and pick: ' + needed());
+  } catch { say('This link is broken or cut off. Copy it again.'); }
+}
+
+/* ---------- export ---------- */
+let cancel = false, videoURL = null;
+$('export').onclick = () => { setPlaying(false); $('modal').style.display = 'flex'; };
+$('close').onclick = () => { if (exporting) cancel = true; else $('modal').style.display = 'none'; };
+
+async function makeEncoder(w, h, fps, surface) {
+  const bitrate = Math.round(w * h * fps * 0.14);
+  if (window.VideoEncoder) {
+    const tries = [
+      ['avc1.640028','mp4','avc'], ['avc1.4d0028','mp4','avc'], ['avc1.42001f','mp4','avc'],
+      ['vp09.00.40.08','webm','V_VP9'], ['vp8','webm','V_VP8']
+    ];
+    for (const [codec, box, mc] of tries) {
+      const cfg = {codec, width:w, height:h, bitrate, framerate:fps};
+      if (!(await VideoEncoder.isConfigSupported(cfg)).supported) continue;
+      const lib = await import(box === 'mp4'
+        ? 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.5/+esm'
+        : 'https://cdn.jsdelivr.net/npm/webm-muxer@5.0.3/+esm');
+      const target = new lib.ArrayBufferTarget();
+      const muxer = new lib.Muxer({target, video:{codec:mc, width:w, height:h},
+        ...(box === 'mp4' ? {fastStart:'in-memory'} : {})});
+      let error = null;
+      const enc = new VideoEncoder({output:(c, m) => muxer.addVideoChunk(c, m), error:e => error = e});
+      enc.configure(cfg);
+      return {
+        async add(i) {
+          if (error) throw error;
+          const f = new VideoFrame(surface, {timestamp:Math.round(i * 1e6 / fps), duration:Math.round(1e6 / fps)});
+          enc.encode(f, {keyFrame:i % (fps * 2) === 0});
+          f.close();
+          while (enc.encodeQueueSize > 2 && !error) await sleep(5);
+        },
+        async finish() {
+          await enc.flush(); enc.close(); muxer.finalize();
+          return {blob:new Blob([target.buffer], {type:'video/' + box}), ext:box};
+        },
+        abort() { if (enc.state !== 'closed') enc.close(); }
+      };
+    }
+  }
+  // Fallback for old browsers: recorder is paused while each frame renders
+  const stream = surface.captureStream(0), track = stream.getVideoTracks()[0];
+  const rec = new MediaRecorder(stream, {videoBitsPerSecond:bitrate});
+  const chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.start(); rec.pause();
+  return {
+    async add() { rec.resume(); track.requestFrame(); await sleep(1000 / fps); rec.pause(); },
+    finish() {
+      return new Promise(res => {
+        rec.onstop = () => res({blob:new Blob(chunks, {type:'video/webm'}), ext:'webm'});
+        rec.stop(); track.stop();
+      });
+    },
+    abort() { if (rec.state !== 'inactive') rec.stop(); track.stop(); }
+  };
+}
+
+$('go').onclick = async () => {
+  if (exporting) return;
+  if (!items.length) return $('estat').textContent = 'Add a model first.';
+  const fps = +$('fps').value, short = +$('res').value;
+  const aspect = +$('aspect').value || camera.aspect;
+  const even = n => Math.round(n / 2) * 2;
+  let w = even(aspect >= 1 ? short * aspect : short);
+  let h = even(aspect >= 1 ? short : short / aspect);
+  const cap = Math.min(1, 1920 / Math.max(w, h));
+  w = even(w * cap); h = even(h * cap);
+
+  exporting = true; cancel = false;
+  $('go').disabled = true; $('save').hidden = true; $('close').textContent = 'Cancel';
+  const loaded = new Map();
+  let env, floor, encoder;
+  try {
+    // drop the preview models first so only one copy is ever in memory
+    items.forEach(unload);
+    renderer.renderLists.dispose();
+    await sleep(300);
+    for (const it of items) {
+      $('estat').textContent = 'Loading full quality: ' + it.name;
+      let base = loaded.get(it.src);
+      if (!base) loaded.set(it.src, base = await loadSource(it.src, false));
+      attach(it, cloneSkinned(base.root), base.clips);
+      await sleep(50);
+    }
+    grid.visible = gizmoView.visible = false;
+
+    if ($('shine').checked) {
+      const pm = new THREE.PMREMGenerator(renderer);
+      const room = new RoomEnvironment();
+      env = pm.fromScene(room, 0.04);
+      room.dispose(); pm.dispose();
+      scene.environment = env.texture;
+      scene.environmentIntensity = 0.6;
+      hemi.intensity = 0.9;
+    } else {
+      // no reflection map: tone down metal so it does not render black
+      items.forEach(it => it.root.traverse(o => o.material && [].concat(o.material).forEach(m => {
+        if (m.metalness > 0.3) m.metalness = 0.3;
+      })));
+    }
+
+    if ($('shadow').checked) {
+      renderer.shadowMap.enabled = true;
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      Object.assign(sun.shadow.camera, {left:-10, right:10, top:10, bottom:-10});
+      sun.shadow.camera.updateProjectionMatrix();
+      floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({opacity:0.3}));
+      floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+      scene.add(floor);
+      items.forEach(i => i.holder.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }));
+    }
+
+    const ss = $('smooth').checked ? 1.5 : 1;
+    renderer.setPixelRatio(1);
+    renderer.setSize(Math.round(w * ss), Math.round(h * ss), false);
+    let surface = renderer.domElement, ctx = null;
+    if (ss > 1) {
+      surface = document.createElement('canvas');
+      surface.width = w; surface.height = h;
+      ctx = surface.getContext('2d');
+    }
+    const cam = camera.clone();
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    const look = orbit.target.clone();
+
+    encoder = await makeEncoder(w, h, fps, surface);
+    const total = Math.round(+$('dur').value * fps);
+    for (let i = 0; i < total && !cancel; i++) {
+      const t = i / fps;
+      items.forEach(it => poseItem(it, it.keys, t));
+      poseCamera(cam, look, t);
+      renderer.render(scene, cam);
+      ctx?.drawImage(renderer.domElement, 0, 0, w, h);
+      await encoder.add(i);
+      $('prog').value = (i + 1) / total;
+      $('estat').textContent = `Frame ${i + 1} / ${total}`;
+      await sleep(40); // breathing room so the phone stays responsive
+    }
+    if (cancel) { encoder.abort(); $('estat').textContent = 'Cancelled.'; }
+    else {
+      const {blob, ext} = await encoder.finish();
+      if (videoURL) URL.revokeObjectURL(videoURL);
+      videoURL = URL.createObjectURL(blob);
+      $('save').href = videoURL;
+      $('save').download = 'render.' + ext;
+      $('save').hidden = false;
+      $('estat').textContent = `Done: ${w}×${h}, ${(blob.size / 1048576).toFixed(1)} MB`;
+    }
+  } catch (err) {
+    console.error(err);
+    encoder?.abort();
+    $('estat').textContent = 'Export failed: ' + (err.message || err) + '. Try 480p with smooth edges and shadows off.';
+  } finally {
+    items.forEach(unload);
+    loaded.forEach(b => free(b.root));
+    loaded.clear();
+    if (floor) { scene.remove(floor); floor.geometry.dispose(); floor.material.dispose(); }
+    scene.environment = null; env?.dispose();
+    hemi.intensity = 2;
+    renderer.shadowMap.enabled = false; sun.castShadow = false;
+    sun.shadow.map?.dispose(); sun.shadow.map = null;
+    grid.visible = gizmoView.visible = true;
+    exporting = false;
+    $('close').textContent = 'Close';
+    resize();
+    // bring the light preview models back
+    const status = $('estat').textContent;
+    $('go').disabled = $('close').disabled = true;
+    try {
+      const again = new Map();
+      for (const it of items) {
+        $('estat').textContent = status + ' — restoring editor…';
+        let base = again.get(it.src);
+        if (!base) again.set(it.src, base = await loadSource(it.src, true));
+        attach(it, cloneSkinned(base.root), base.clips);
+      }
+      $('estat').textContent = status;
+    } catch (err) {
+      console.error(err);
+      $('estat').textContent = status + ' The editor could not reload. Save the video, then refresh.';
+    }
+    $('go').disabled = $('close').disabled = false;
+    applyTime(time);
+  }
+};
+</script>
+</body>
+</html>
